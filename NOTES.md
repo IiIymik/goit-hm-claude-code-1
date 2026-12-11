@@ -1,5 +1,7 @@
 # Notes
 
+[Опублікований каталог на GitHub Pages](https://iiiymik.github.io/goit-hm-claude-code-1/)
+
 ## Feature 1
 
 ### Prompt
