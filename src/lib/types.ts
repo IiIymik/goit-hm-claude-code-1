@@ -66,3 +66,20 @@ export const EMPTY_FILTERS: CharacterFilters = {
   species: "",
   gender: "",
 };
+
+export interface Episode {
+  id: number;
+  name: string;
+  /** Human-readable, e.g. "December 2, 2013". */
+  air_date: string;
+  /** Code like "S01E01". */
+  episode: string;
+}
+
+export interface Location {
+  id: number;
+  name: string;
+  type: string;
+  dimension: string;
+  residents: string[];
+}

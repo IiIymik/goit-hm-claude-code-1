@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, RotateCcw, SearchX } from "lucide-react";
 
 import { CharacterCard } from "@/components/character-card";
 import { CharacterGridSkeleton } from "@/components/character-card-skeleton";
+import { CharacterDetailsDialog } from "@/components/character-details-dialog";
 import { CharacterSearch } from "@/components/character-search";
 import { ErrorState } from "@/components/error-state";
 import { Loader } from "@/components/loader";
@@ -12,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { PAGE_STEP, useCharacters } from "@/hooks/use-characters";
 import { filtersKey, useSearchFilters } from "@/hooks/use-search-filters";
 import { activeFilters } from "@/lib/api";
-import type { CharacterFilters } from "@/lib/types";
+import type { Character, CharacterFilters } from "@/lib/types";
 
 const gridClass =
   "grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5";
@@ -108,6 +109,14 @@ function CharacterResults({
     hasMore,
   } = useCharacters(filters);
 
+  // `selected` outlives `open` so the dialog keeps its content while closing.
+  const [selected, setSelected] = useState<Character | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const openDetails = useCallback((character: Character) => {
+    setSelected(character);
+    setDialogOpen(true);
+  }, []);
+
   // When the last page arrives the focused Load more button unmounts; move
   // focus to the end message so keyboard users don't jump back to the top.
   const loadMoreFocused = useRef(false);
@@ -165,7 +174,11 @@ function CharacterResults({
       <ul className={gridClass}>
         {characters.map((character, index) => (
           <li key={character.id}>
-            <CharacterCard character={character} eager={index < 5} />
+            <CharacterCard
+              character={character}
+              eager={index < 5}
+              onOpen={openDetails}
+            />
           </li>
         ))}
         {loadingMore && <CharacterGridSkeleton count={PAGE_STEP} />}
@@ -207,6 +220,12 @@ function CharacterResults({
           </p>
         )}
       </div>
+
+      <CharacterDetailsDialog
+        character={selected}
+        open={dialogOpen}
+        onOpenChange={setDialogOpen}
+      />
     </section>
   );
 }

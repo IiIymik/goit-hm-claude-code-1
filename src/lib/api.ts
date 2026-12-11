@@ -3,6 +3,8 @@ import {
   type Character,
   type CharacterFilters,
   type CharactersResponse,
+  type Episode,
+  type Location,
 } from "@/lib/types";
 
 const DEFAULT_API_BASE = "https://rickandmortyapi.com/api";
@@ -13,6 +15,7 @@ export const API_BASE = (
 ).replace(/\/+$/, "");
 
 const REQUEST_TIMEOUT_MS = 10_000;
+const NOT_FOUND = Symbol("not found");
 
 export type ApiErrorKind = "network" | "timeout" | "http" | "invalid";
 
@@ -98,6 +101,63 @@ function linkSignals(signal: AbortSignal | undefined, ms: number) {
   };
 }
 
+/**
+ * GETs `${API_BASE}${path}` and returns the parsed JSON body.
+ * With `allowNotFound`, a 404 resolves to `NOT_FOUND` instead of throwing.
+ * Throws `ApiError` for network / timeout / HTTP / unreadable-body failures.
+ * Re-throws the original AbortError when the caller's `signal` aborts.
+ */
+async function fetchJson(
+  path: string,
+  signal?: AbortSignal,
+  { allowNotFound = false }: { allowNotFound?: boolean } = {},
+): Promise<unknown> {
+  const linked = linkSignals(signal, REQUEST_TIMEOUT_MS);
+
+  /** Maps a failure to the right error, keeping the caller's own abort as is. */
+  const fail = (err: unknown, fallback: ApiError): never => {
+    if (signal?.aborted) throw err;
+    if (linked.timedOut()) {
+      throw new ApiError("timeout", "The server took too long to respond.");
+    }
+    throw fallback;
+  };
+
+  try {
+    let res: Response;
+    try {
+      res = await fetch(`${API_BASE}${path}`, {
+        signal: linked.signal,
+        headers: { Accept: "application/json" },
+      });
+    } catch (err) {
+      return fail(err, new ApiError("network", "The server is not responding."));
+    }
+
+    if (res.status === 404 && allowNotFound) return NOT_FOUND;
+
+    if (!res.ok) {
+      throw new ApiError(
+        "http",
+        `The API responded with HTTP ${res.status}.`,
+        res.status,
+      );
+    }
+
+    try {
+      // The body can still be downloading when the timeout fires.
+      return await res.json();
+    } catch (err) {
+      return fail(
+        err,
+        new ApiError("invalid", "The API returned an unreadable response."),
+      );
+    }
+  } finally {
+    linked.dispose();
+  }
+}
+
 /** Trimmed, non-empty filters only. */
 export function activeFilters(filters: CharacterFilters) {
   return (Object.entries(filters) as [keyof CharacterFilters, string][])
@@ -114,8 +174,6 @@ const EMPTY_RESPONSE: CharactersResponse = {
  * Fetches one raw API page (20 items) for `filters`.
  * A 404 on page 1 of a filtered query means "nothing found" and resolves to an
  * empty page; on later pages it stays an error, so loaded results are kept.
- * Throws `ApiError` for network / timeout / HTTP / malformed-response failures.
- * Re-throws the original AbortError when the caller's `signal` aborts.
  */
 async function fetchCharactersPage(
   page: number,
@@ -124,60 +182,17 @@ async function fetchCharactersPage(
 ): Promise<CharactersResponse> {
   const active = activeFilters(filters);
   const params = new URLSearchParams([["page", String(page)], ...active]);
-  const linked = linkSignals(signal, REQUEST_TIMEOUT_MS);
+  // The API answers 404 {"error":"There is nothing here"} when no character matches.
+  const data = await fetchJson(`/character?${params}`, signal, {
+    allowNotFound: page === 1 && active.length > 0,
+  });
+  if (data === NOT_FOUND) return EMPTY_RESPONSE;
 
-  /** Maps a failure to the right error, keeping the caller's own abort as is. */
-  const fail = (err: unknown, fallback: ApiError): never => {
-    if (signal?.aborted) throw err;
-    if (linked.timedOut()) {
-      throw new ApiError("timeout", "The server took too long to respond.");
-    }
-    throw fallback;
-  };
-
-  try {
-    let res: Response;
-    try {
-      res = await fetch(`${API_BASE}/character?${params}`, {
-        signal: linked.signal,
-        headers: { Accept: "application/json" },
-      });
-    } catch (err) {
-      return fail(err, new ApiError("network", "The server is not responding."));
-    }
-
-    // The API answers 404 {"error":"There is nothing here"} when no character matches.
-    if (res.status === 404 && page === 1 && active.length > 0) {
-      return EMPTY_RESPONSE;
-    }
-
-    if (!res.ok) {
-      throw new ApiError(
-        "http",
-        `The API responded with HTTP ${res.status}.`,
-        res.status,
-      );
-    }
-
-    let data: unknown;
-    try {
-      // The body can still be downloading when the timeout fires.
-      data = await res.json();
-    } catch (err) {
-      return fail(
-        err,
-        new ApiError("invalid", "The API returned an unreadable response."),
-      );
-    }
-
-    const parsed = parseCharactersResponse(data);
-    if (!parsed) {
-      throw new ApiError("invalid", "The API returned unexpected data.");
-    }
-    return parsed;
-  } finally {
-    linked.dispose();
+  const parsed = parseCharactersResponse(data);
+  if (!parsed) {
+    throw new ApiError("invalid", "The API returned unexpected data.");
   }
+  return parsed;
 }
 
 const isAbortError = (err: unknown) =>
@@ -273,6 +288,65 @@ export async function fetchCharacters(
     nextPage: current,
   };
 }
+
+/** Numeric id at the end of an API resource URL, e.g. `.../location/20` → 20. */
+export function idFromUrl(url: string): number | null {
+  const match = /\/(\d+)\/?$/.exec(url);
+  return match ? Number(match[1]) : null;
+}
+
+function isValidEpisode(v: unknown): v is Episode {
+  return (
+    isObject(v) &&
+    typeof v.id === "number" &&
+    typeof v.name === "string" &&
+    typeof v.air_date === "string" &&
+    typeof v.episode === "string"
+  );
+}
+
+function isValidLocation(v: unknown): v is Location {
+  return (
+    isObject(v) &&
+    typeof v.id === "number" &&
+    typeof v.name === "string" &&
+    typeof v.type === "string" &&
+    typeof v.dimension === "string" &&
+    Array.isArray(v.residents)
+  );
+}
+
+/**
+ * Fetches several resources of one kind in a single request (`/episode/1,2,3`).
+ * The API returns a bare object for one id and an array for several, so the
+ * result is normalised to an array in request order. Every requested ID must
+ * have a valid resource before the result can be cached.
+ */
+async function fetchMany<T extends { id: number }>(
+  resource: "episode" | "location",
+  ids: number[],
+  isValid: (v: unknown) => v is T,
+  signal?: AbortSignal,
+): Promise<T[]> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return [];
+  const data = await fetchJson(`/${resource}/${unique.join(",")}`, signal);
+  const items: unknown[] = Array.isArray(data) ? data : [data];
+  const byId = new Map(items.filter(isValid).map((item) => [item.id, item]));
+  return unique.map((id) => {
+    const item = byId.get(id);
+    if (!item) {
+      throw new ApiError("invalid", "The API returned unexpected data.");
+    }
+    return item;
+  });
+}
+
+export const fetchEpisodes = (ids: number[], signal?: AbortSignal) =>
+  fetchMany("episode", ids, isValidEpisode, signal);
+
+export const fetchLocations = (ids: number[], signal?: AbortSignal) =>
+  fetchMany("location", ids, isValidLocation, signal);
 
 export function describeError(error: ApiError): {
   title: string;

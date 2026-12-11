@@ -13,11 +13,12 @@ export default function Home() {
         </div>
         <p className="max-w-2xl text-muted-foreground">
           <span className="overlay:hidden">
-            Every card shows the character&apos;s details.
+            Every card shows the character&apos;s details. Tap a card for
+            locations and episodes.
           </span>
           <span className="hidden overlay:inline">
             Hover over a card or move to it with the Tab key to see more about
-            a character.
+            a character. Click it or press Enter for full details.
           </span>
         </p>
       </header>

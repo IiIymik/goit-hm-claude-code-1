@@ -1,44 +1,37 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Image from "next/image";
 import { ImageOff } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  dateFormat,
+  orFallback,
+  plural,
+  statusDot,
+  statusLabel,
+} from "@/lib/character-format";
 import { cn } from "@/lib/utils";
-import type { Character, CharacterStatus } from "@/lib/types";
-
-const statusDot: Record<CharacterStatus, string> = {
-  Alive: "bg-emerald-500",
-  Dead: "bg-red-500",
-  unknown: "bg-zinc-500 dark:bg-zinc-400",
-};
-
-const dateFormat = new Intl.DateTimeFormat("en-US", {
-  year: "numeric",
-  month: "short",
-  day: "numeric",
-});
+import type { Character } from "@/lib/types";
 
 /**
  * Overlay-mode only: rows fade/slide in one after another (delay from `--d`)
  * when the card is hovered or focused, and leave together without delay.
  */
 const rowAnim =
-  "overlay:opacity-0 overlay:transition-[translate,opacity] overlay:duration-500 overlay:ease-smooth overlay:motion-safe:translate-y-1.5 overlay:group-hover:translate-y-0 overlay:group-hover:opacity-100 overlay:group-hover:delay-(--d) overlay:group-focus:translate-y-0 overlay:group-focus:opacity-100 overlay:group-focus:delay-(--d)";
-
-function orFallback(value: string, fallback = "Not specified") {
-  const trimmed = value.trim();
-  return trimmed && trimmed.toLowerCase() !== "unknown" ? trimmed : fallback;
-}
+  "overlay:opacity-0 overlay:transition-[translate,opacity] overlay:duration-500 overlay:ease-smooth overlay:motion-safe:translate-y-1.5 overlay:group-hover:translate-y-0 overlay:group-hover:opacity-100 overlay:group-hover:delay-(--d) overlay:group-focus-within:translate-y-0 overlay:group-focus-within:opacity-100 overlay:group-focus-within:delay-(--d)";
 
 export function CharacterCard({
   character,
   eager = false,
+  onOpen,
 }: {
   character: Character;
+  /** Opens the details dialog (click, Enter or Space). */
+  onOpen?: (character: Character) => void;
   /** Load the image immediately (cards visible above the fold). */
   eager?: boolean;
 }) {
@@ -47,6 +40,7 @@ export function CharacterCard({
   );
   const episodes = character.episode.length;
   const detailsId = `character-${character.id}-details`;
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const details: Array<[string, string]> = [
     ["Species", orFallback(character.species, "Unknown")],
@@ -54,18 +48,36 @@ export function CharacterCard({
     ["Gender", character.gender === "unknown" ? "Unknown" : character.gender],
     ["Origin", orFallback(character.origin.name, "Unknown")],
     ["Last seen", orFallback(character.location.name, "Unknown")],
-    ["Episodes", `${episodes} ${episodes === 1 ? "episode" : "episodes"}`],
+    ["Episodes", plural(episodes, "episode")],
     ["Created", dateFormat.format(new Date(character.created))],
   ];
 
   return (
     <Card
-      className="group relative gap-0 py-0 outline-none transition-[box-shadow,translate] duration-500 ease-smooth focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background overlay:hover:shadow-xl overlay:motion-safe:hover:-translate-y-1"
-      tabIndex={0}
+      className={cn(
+        "group relative gap-0 py-0 outline-none transition-[box-shadow,translate] duration-500 ease-smooth focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background overlay:hover:shadow-xl overlay:motion-safe:hover:-translate-y-1",
+        onOpen && "cursor-pointer has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-background",
+      )}
+      tabIndex={onOpen ? undefined : 0}
       role="article"
       aria-label={character.name}
-      aria-describedby={detailsId}
+      aria-describedby={onOpen ? undefined : detailsId}
+      onClick={onOpen && (() => {
+        // The overlay stays scrollable above the button and also opens on click.
+        triggerRef.current?.focus({ preventScroll: true });
+        onOpen(character);
+      })}
     >
+      {onOpen && (
+        <button
+          ref={triggerRef}
+          type="button"
+          className="absolute inset-0 z-10 cursor-pointer outline-none"
+          aria-label={`View details for ${character.name}`}
+          aria-describedby={detailsId}
+          aria-haspopup="dialog"
+        />
+      )}
       <div className="relative aspect-square overflow-hidden bg-muted">
         {imageState === "loading" && (
           <Skeleton className="absolute inset-0 rounded-none" aria-hidden />
@@ -86,7 +98,7 @@ export function CharacterCard({
             onLoad={() => setImageState("loaded")}
             onError={() => setImageState("error")}
             className={cn(
-              "object-cover transition-[scale,opacity] duration-700 ease-smooth overlay:motion-safe:group-hover:scale-105 overlay:motion-safe:group-focus:scale-105",
+              "object-cover transition-[scale,opacity] duration-700 ease-smooth overlay:motion-safe:group-hover:scale-105 overlay:motion-safe:group-focus-within:scale-105",
               imageState === "loaded" ? "opacity-100" : "opacity-0",
             )}
           />
@@ -104,14 +116,14 @@ export function CharacterCard({
         `overlay:` (wide screen + mouse): a square layer over the image whose
         panel slides up on hover or keyboard focus.
       */}
-      <div className="overlay:pointer-events-none overlay:absolute overlay:inset-x-0 overlay:top-0 overlay:flex overlay:aspect-square overlay:flex-col overlay:justify-end overlay:overflow-hidden">
+      <div className="overlay:pointer-events-none overlay:absolute overlay:inset-x-0 overlay:top-0 overlay:z-20 overlay:flex overlay:aspect-square overlay:flex-col overlay:justify-end overlay:overflow-hidden">
         <div
           id={detailsId}
           className={cn(
             "flex flex-col gap-2 border-t px-4 pt-3 pb-4",
             "overlay:pointer-events-auto overlay:max-h-full overlay:overflow-y-auto overlay:border-0 overlay:bg-linear-to-t overlay:from-black/90 overlay:via-black/80 overlay:to-black/55 overlay:pt-6 overlay:text-white",
             "overlay:opacity-0 overlay:transition-[translate,opacity] overlay:duration-500 overlay:ease-smooth overlay:will-change-[translate,opacity] overlay:motion-safe:translate-y-full",
-            "overlay:group-hover:translate-y-0 overlay:group-hover:opacity-100 overlay:group-focus:translate-y-0 overlay:group-focus:opacity-100",
+            "overlay:group-hover:translate-y-0 overlay:group-hover:opacity-100 overlay:group-focus-within:translate-y-0 overlay:group-focus-within:opacity-100",
           )}
         >
           <Badge
@@ -123,7 +135,7 @@ export function CharacterCard({
               className={cn("size-2 rounded-full", statusDot[character.status])}
               aria-hidden
             />
-            Status: {character.status === "unknown" ? "Unknown" : character.status}
+            Status: {statusLabel(character.status)}
           </Badge>
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
             {details.map(([label, value], i) => {
