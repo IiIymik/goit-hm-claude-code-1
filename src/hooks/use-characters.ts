@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, fetchCharacters } from "@/lib/api";
-import type { Character, CharactersResponse } from "@/lib/types";
+import { ApiError, fetchCharacters, type CharacterPage } from "@/lib/api";
+import type { Character, CharacterFilters } from "@/lib/types";
 
 export const PAGE_STEP = 10;
 
@@ -19,7 +19,11 @@ function isAbort(err: unknown) {
   return err instanceof DOMException && err.name === "AbortError";
 }
 
-export function useCharacters() {
+/**
+ * Paginated characters for one set of filters. Remount (via `key`) to
+ * search with different filters — that resets all state cleanly.
+ */
+export function useCharacters(filters: CharacterFilters) {
   const [items, setItems] = useState<Character[]>([]);
   const [total, setTotal] = useState(0);
   const [visibleCount, setVisibleCount] = useState(0);
@@ -38,10 +42,10 @@ export function useCharacters() {
     return controller;
   };
 
-  const applyInitial = useCallback((data: CharactersResponse) => {
+  const applyInitial = useCallback((data: CharacterPage) => {
     setItems(data.results);
-    setTotal(data.info.count);
-    setNextPage(data.info.next ? 2 : null);
+    setTotal(data.count ?? data.results.length);
+    setNextPage(data.nextPage);
     setVisibleCount(Math.min(PAGE_STEP, data.results.length));
     setStatus("success");
   }, []);
@@ -55,8 +59,11 @@ export function useCharacters() {
   /** Fetches page 1; state changes only once the request settles. */
   const startInitial = useCallback(
     (signal: AbortSignal) =>
-      fetchCharacters(1, signal).then(applyInitial, failInitial),
-    [applyInitial, failInitial],
+      fetchCharacters(1, filters, { signal, minResults: PAGE_STEP }).then(
+        applyInitial,
+        failInitial,
+      ),
+    [applyInitial, failInitial, filters],
   );
 
   useEffect(() => {
@@ -87,11 +94,16 @@ export function useCharacters() {
     setLoadingMore(true);
     const { signal } = newController();
     try {
-      const data = await fetchCharacters(nextPage, signal);
+      // Ask for enough matches to fill the next step after the buffer.
+      const minResults = visibleCount + PAGE_STEP - items.length;
+      const data = await fetchCharacters(nextPage, filters, {
+        signal,
+        minResults,
+      });
       const merged = [...items, ...data.results];
+      // The total comes from page 1 only; later pages never overwrite it.
       setItems(merged);
-      setTotal(data.info.count);
-      setNextPage(data.info.next ? nextPage + 1 : null);
+      setNextPage(data.nextPage);
       setVisibleCount((v) => Math.min(v + PAGE_STEP, merged.length));
     } catch (err) {
       if (isAbort(err)) return;
@@ -99,7 +111,7 @@ export function useCharacters() {
     } finally {
       if (!signal.aborted) setLoadingMore(false);
     }
-  }, [items, loadingMore, nextPage, visibleCount]);
+  }, [filters, items, loadingMore, nextPage, visibleCount]);
 
   return {
     characters: items.slice(0, visibleCount),

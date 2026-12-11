@@ -1,4 +1,9 @@
-import type { Character, CharactersResponse } from "@/lib/types";
+import {
+  SPECIES,
+  type Character,
+  type CharacterFilters,
+  type CharactersResponse,
+} from "@/lib/types";
 
 const DEFAULT_API_BASE = "https://rickandmortyapi.com/api";
 
@@ -93,15 +98,32 @@ function linkSignals(signal: AbortSignal | undefined, ms: number) {
   };
 }
 
+/** Trimmed, non-empty filters only. */
+export function activeFilters(filters: CharacterFilters) {
+  return (Object.entries(filters) as [keyof CharacterFilters, string][])
+    .map(([key, value]): [keyof CharacterFilters, string] => [key, value.trim()])
+    .filter(([, value]) => value !== "");
+}
+
+const EMPTY_RESPONSE: CharactersResponse = {
+  info: { count: 0, pages: 0, next: null, prev: null },
+  results: [],
+};
+
 /**
- * Fetches one page (20 items) of characters.
+ * Fetches one raw API page (20 items) for `filters`.
+ * A 404 on page 1 of a filtered query means "nothing found" and resolves to an
+ * empty page; on later pages it stays an error, so loaded results are kept.
  * Throws `ApiError` for network / timeout / HTTP / malformed-response failures.
  * Re-throws the original AbortError when the caller's `signal` aborts.
  */
-export async function fetchCharacters(
+async function fetchCharactersPage(
   page: number,
+  filters: CharacterFilters,
   signal?: AbortSignal,
 ): Promise<CharactersResponse> {
+  const active = activeFilters(filters);
+  const params = new URLSearchParams([["page", String(page)], ...active]);
   const linked = linkSignals(signal, REQUEST_TIMEOUT_MS);
 
   /** Maps a failure to the right error, keeping the caller's own abort as is. */
@@ -116,12 +138,17 @@ export async function fetchCharacters(
   try {
     let res: Response;
     try {
-      res = await fetch(`${API_BASE}/character?page=${page}`, {
+      res = await fetch(`${API_BASE}/character?${params}`, {
         signal: linked.signal,
         headers: { Accept: "application/json" },
       });
     } catch (err) {
       return fail(err, new ApiError("network", "The server is not responding."));
+    }
+
+    // The API answers 404 {"error":"There is nothing here"} when no character matches.
+    if (res.status === 404 && page === 1 && active.length > 0) {
+      return EMPTY_RESPONSE;
     }
 
     if (!res.ok) {
@@ -151,6 +178,100 @@ export async function fetchCharacters(
   } finally {
     linked.dispose();
   }
+}
+
+const isAbortError = (err: unknown) =>
+  err instanceof DOMException && err.name === "AbortError";
+
+export interface CharacterPage {
+  /** Total matches; only computed for page 1, `null` for later pages. */
+  count: number | null;
+  results: Character[];
+  /** API page to request next, or `null` when everything is loaded. */
+  nextPage: number | null;
+}
+
+/** Species that contain `species` as a substring, e.g. Human → Humanoid. */
+function widerSpecies(species: CharacterFilters["species"]) {
+  if (!species) return [];
+  const needle = species.toLowerCase();
+  return SPECIES.filter((s) => s !== species && s.toLowerCase().includes(needle));
+}
+
+/**
+ * Number of matches to subtract from the API's count for an exact species
+ * match. Only a correction: if a request fails, the count stays uncorrected.
+ */
+async function excludedCount(
+  filters: CharacterFilters,
+  wider: readonly string[],
+  signal?: AbortSignal,
+) {
+  const counts = await Promise.all(
+    wider.map((species) =>
+      fetchCharactersPage(1, { ...filters, species } as CharacterFilters, signal)
+        .then((data) => data.info.count)
+        .catch((err: unknown) => {
+          if (isAbortError(err) || signal?.aborted) throw err;
+          return 0;
+        }),
+    ),
+  );
+  return counts.reduce((sum, n) => sum + n, 0);
+}
+
+/**
+ * Fetches characters matching `filters`, starting at API page `page`.
+ *
+ * Species is matched exactly. The API matches it by substring ("Human" also
+ * returns "Humanoid"), so such results are dropped here, and further API
+ * pages are fetched until at least `minResults` matches are collected or
+ * the list ends. On page 1 the count is corrected by subtracting the matches
+ * of every longer species.
+ */
+export async function fetchCharacters(
+  page: number,
+  filters: CharacterFilters,
+  { signal, minResults = 1 }: { signal?: AbortSignal; minResults?: number } = {},
+): Promise<CharacterPage> {
+  const { species } = filters;
+  const wider = widerSpecies(species);
+
+  if (wider.length === 0) {
+    const data = await fetchCharactersPage(page, filters, signal);
+    return {
+      count: page === 1 ? data.info.count : null,
+      results: data.results,
+      nextPage: data.info.next ? page + 1 : null,
+    };
+  }
+
+  const excludedPromise =
+    page === 1 ? excludedCount(filters, wider, signal) : Promise.resolve(0);
+  // Don't leave a rejection unobserved if the page request throws first.
+  excludedPromise.catch(() => {});
+
+  const results: Character[] = [];
+  let current: number | null = page;
+  let rawCount = 0;
+  while (current !== null && results.length < minResults) {
+    const data = await fetchCharactersPage(current, filters, signal);
+    if (current === page) rawCount = data.info.count;
+    results.push(...data.results.filter((c) => c.species === species));
+    current = data.info.next ? current + 1 : null;
+    // Page 1 with no exact match at all: stop instead of scanning every page.
+    if (page === 1 && current !== null && results.length === 0) {
+      const excluded = await excludedPromise;
+      if (rawCount - excluded <= 0) current = null;
+    }
+  }
+
+  return {
+    count:
+      page === 1 ? Math.max(0, rawCount - (await excludedPromise)) : null,
+    results,
+    nextPage: current,
+  };
 }
 
 export function describeError(error: ApiError): {

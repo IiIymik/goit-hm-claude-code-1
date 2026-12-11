@@ -32,3 +32,37 @@ export interface CharactersResponse {
   info: ApiInfo;
   results: Character[];
 }
+
+/**
+ * Every species present in the API. The API has no endpoint for distinct
+ * values, so the list is fixed here (it covers all 826 characters).
+ */
+export const SPECIES = [
+  "Human",
+  "Alien",
+  "Humanoid",
+  "Poopybutthole",
+  "Mythological Creature",
+  "Animal",
+  "Robot",
+  "Cronenberg",
+  "Disease",
+  "unknown",
+] as const;
+
+export type CharacterSpecies = (typeof SPECIES)[number];
+
+/** Search filters; an empty string means "no filter". */
+export interface CharacterFilters {
+  name: string;
+  status: "" | CharacterStatus;
+  species: "" | CharacterSpecies;
+  gender: "" | CharacterGender;
+}
+
+export const EMPTY_FILTERS: CharacterFilters = {
+  name: "",
+  status: "",
+  species: "",
+  gender: "",
+};

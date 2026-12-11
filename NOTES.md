@@ -154,3 +154,117 @@
 - Натиснув Shift+Tab → фокус перейшов на останню картку «Ants in my Eyes Johnson».
 
 Не перевірялось у браузері: скасування запиту, коли каталог зникає зі сторінки (знахідка №2), і реальний деплой на GitHub Pages.
+
+## Feature 2
+
+### Prompt
+
+Додай над каталогом поле пошуку за імям, статусом, віком, species.
+Коли нічого не знайдено, сторінка показує повідомлення про це.
+Готово, коли є скільки знайдено і картки коли не має то текст про те що не знайдето за таким * запитом.
+Перевір результат у браузері: покажи, що перевірив, що побачив і чого не перевірив.
+Якщо в консолі є помилки, наведи їх.
+Перед планом спитай мене про все, що незрозуміло.
+Після затвердження плану спершу створи в NOTES.md розділ «Feature 2» з підрозділами Prompt, Plan changes і Plan.
+У Prompt встав цей промпт без змін.
+У Plan changes перелічи українською, що я просив змінити в плані, або напиши None.
+У Plan встав затверджений план без змін, тільки зроби його заголовки на три рівні нижчими.
+
+### Plan changes
+
+None
+
+### Plan
+
+#### Пошук персонажів над каталогом
+
+##### Context
+Каталог (`src/components/character-catalog.tsx` + хук `src/hooks/use-characters.ts`) зараз завантажує `/character?page=N` і показує картки по 10 з кнопкою «Load more». Над каталогом потрібна форма пошуку, яка фільтрує персонажів за name, status, species і gender. Gender замінює «вік», бо в API немає поля віку. Пошук іде через API (`/character?page=N&name=…&status=…&species=…&gender=…`), тобто по всіх персонажах, а не лише по завантажених. Якщо нічого не знайдено, API повертає 404. Ми показуємо це як порожній результат, а не як помилку.
+
+Узгоджені рішення:
+- Поля: Name (text), Status (select: Any / Alive / Dead / unknown), Species (text), Gender (select: Any / Female / Male / Genderless / unknown), кнопка «Reset».
+- Live-пошук: debounce 400 мс для текстових полів, select-и застосовуються одразу.
+- Текст UI англійською.
+- Над картками лічильник «Found N characters» (без фільтрів лишається «Showing X of Y characters»). Load more працює і для результатів пошуку.
+- Коли нічого не знайдено: замість сітки повідомлення `No characters found for name “xyz”, status “Dead”…` з переліком лише заповнених фільтрів і кнопкою «Reset filters».
+
+##### Steps
+
+###### 0. NOTES.md
+Додати розділ `## Feature 2` з підрозділами `### Prompt` (промпт без змін), `### Plan changes` (українською або None) і `### Plan` (цей план, заголовки на три рівні нижчі).
+
+###### 1. Документація та shadcn-компоненти
+- Перед кодом переглянути релевантні сторінки в `node_modules/next/dist/docs/` (client components), як вимагає AGENTS.md.
+- `pnpm dlx shadcn@latest add input label select`.
+
+###### 2. API (`src/lib/api.ts`, `src/lib/types.ts`)
+- Тип `CharacterFilters = { name, status, species, gender }` (порожній рядок = без фільтра).
+- `fetchCharacters(page, filters, signal)` будує запит через `URLSearchParams` і передає лише непорожні параметри (з trim).
+- Відповідь 404 при активних фільтрах → повертати порожній результат `{ info: { count: 0, … }, results: [] }`, а не кидати `ApiError`.
+
+###### 3. Хук (`src/hooks/use-characters.ts`)
+- Приймає `filters`. Коли фільтри змінюються, скидає items/visibleCount/nextPage, переходить у `loading`, скасовує попередній запит (AbortController, що вже є) і запитує сторінку 1 з новими фільтрами.
+- `retry` і `loadMore` використовують поточні фільтри.
+
+###### 4. Компонент пошуку (`src/components/character-search.tsx`)
+- Форма (`role="search"`, `onSubmit` preventDefault) з 4 полями з `<Label>` і кнопкою Reset (неактивна, коли фільтри порожні). Адаптивна сітка: 1 колонка на мобільному, 2 на `sm`, 4 + Reset в один рядок на `lg`.
+- Локальний стан полів + хук `useDebouncedValue` (400 мс) для name/species. Назовні віддає вже «осілі» фільтри.
+
+###### 5. Каталог (`src/components/character-catalog.tsx`, `src/app/page.tsx`)
+- `CharacterCatalog` тримає стан фільтрів і рендерить `CharacterSearch` над списком.
+- Лічильник з `aria-live="polite"`: «Found {total} characters» при активних фільтрах, інакше як зараз.
+- Порожній стан (`status === "success" && total === 0`): блок `No characters found for …` + кнопка «Reset filters». Load more і кінцеве повідомлення приховані.
+- Під час нового пошуку показуються лоадер і скелетони (як при першому завантаженні), форма лишається на місці і не втрачає фокус.
+
+###### 6. Перевірка
+- `pnpm lint`, `pnpm build` (static export).
+- У браузері (`pnpm dev`):
+  - name «rick» → лічильник «Found N», картки; Load more додає ще.
+  - status Dead + species Alien → відфільтровані картки.
+  - gender Genderless → результати.
+  - name «zzzxx» → повідомлення «No characters found for name “zzzxx”», 404 у Network, без error-стану.
+  - Reset → повернення до повного каталогу.
+  - Debounce: під час швидкого набору лише один запит.
+  - Клавіатура: TAB по полях → картки.
+  - Консоль: перелік помилок (якщо є). Окремо зазначити, що 404 у консолі браузера від fetch очікуваний.
+- Звіт: що перевірено, що побачено, що не перевірено.
+
+### Code review
+
+`/code-review` перевірив незакомічені зміни (пошук і Species-дропдаун) і знайшов 5 проблем: 3 важливі і 2 дрібні. Рішення щодо всіх: «виправ всі 5» — усі виправлено.
+
+1. **Важлива, `src/lib/api.ts`:** для species «Human» результати Humanoid відкидались уже після завантаження сторінки API, тож могла бути порожня сітка під «Found N characters», а Load more — не додавати нічого. Рішення: виправити — `fetchCharacters` догружає наступні сторінки, поки не набереться 10 карток або список не закінчиться.
+2. **Важлива, `src/hooks/use-characters.ts`:** Load more перезаписував загальну кількість, а 404 на будь-якій сторінці ставав «нічого не знайдено», тож уже показані картки могли змінитися на «No characters found». Рішення: виправити — 404 як «нічого не знайдено» лише на першій сторінці, загальну кількість бере тільки перша сторінка.
+3. **Важлива, `src/lib/api.ts`:** запит Humanoid для поправки кількості йшов з кожною сторінкою Human, і його помилка ламала весь пошук. Рішення: виправити — запит лише для першої сторінки, при помилці показується кількість без поправки.
+4. **Дрібна, `src/components/character-catalog.tsx`:** після «Reset filters» фокус клавіатури падав на початок сторінки. Рішення: виправити — обидві кнопки Reset переводять фокус у поле Name.
+5. **Дрібна, `src/components/character-catalog.tsx`:** кнопка Reset вмикалась, коли в Name були лише пробіли. Рішення: виправити — Reset активна лише при хоча б одному непорожньому фільтрі.
+
+### After review
+
+- Виправити всі 5 знахідок `/code-review` (див. «Code review»).
+
+### Browser check
+
+Перша реалізація (dev-сервер на localhost:3001):
+- Відкрив сторінку → над каталогом форма з полями Name, Status, Species, Gender і кнопкою Reset, «Showing 10 of 826 characters».
+- Ввів «rick» у Name → «Found 107 characters», 10 карток; пішов один запит `name=rick` (плюс скасований дубль від StrictMode у dev), а не по запиту на кожну літеру.
+- Клікнув Load more → 20 карток, лічильник «Found 107 characters».
+- Клікнув Reset → поле Name порожнє, «Showing 10 of 826 characters».
+- Вибрав у Status «Dead» і ввів «Alien» у Species → «Found 85 characters»; прямий запит до API дав 85, усі Dead і Alien.
+- Вибрав у Gender «Genderless» → «Found 1 character», картка «Ghost in a Jar», внизу «all 1 characters loaded» (текст потім виправлено).
+- Ввів «zzzxx» у Name → відповідь 404, «No characters found» з переліком name, status, species, gender; блоку помилки немає, курсор лишився в полі.
+- Клікнув «Reset filters» → «Showing 10 of 826 characters».
+- Натиснув Tab чотири рази з поля Name → фокус пройшов Status → Species → Gender → перша картка з відкритим overlay; вимкнений Reset пропущено.
+- Перезавантажив, ввів «qqqqq», потім «Ghost in a Jar» → «Found 1 character», «That’s the only match — 1 character loaded.»; у консолі лише hydration mismatch через атрибути розширення Grammarly на `<body>`.
+
+Species-дропдаун:
+- Перезавантажив, клікнув Species → 11 варіантів: Any, Human, Alien, Humanoid, Poopybutthole, Mythological Creature, Animal, Robot, Cronenberg, Disease, Unknown.
+- Вибрав «Human» → «Found 366 characters», 10 карток, усі Human.
+- Клікнув Load more тричі → 40 карток, усі Human, лічильник 366; у консолі помилок немає.
+
+Після рев'ю:
+- Перезавантажив, ввів три пробіли в Name → «Showing 10 of 826 characters», Reset вимкнений.
+- Ввів «Rick» у Name і вибрав «Human» у Species → «Found 80 characters» (збігається з підрахунком напряму з API), 10 карток, усі Human; Humanoid запитано один раз.
+- Натискав Load more (через JS) до кінця → карток ставало 20, 30 … 80, потім «That’s everyone — all 80 characters loaded.»; повторних запитів Humanoid немає.
+- Ввів «zzzxx» у Name, поставив фокус на «Reset filters» і натиснув Enter → «Showing 10 of 826 characters», фокус у полі Name.
+- Ввів «Morty», поставив фокус на верхній Reset і натиснув Enter → фокус у полі Name; у консолі помилок немає.
