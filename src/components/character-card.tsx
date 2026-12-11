@@ -13,7 +13,7 @@ import type { Character, CharacterStatus } from "@/lib/types";
 const statusDot: Record<CharacterStatus, string> = {
   Alive: "bg-emerald-500",
   Dead: "bg-red-500",
-  unknown: "bg-zinc-400",
+  unknown: "bg-zinc-500 dark:bg-zinc-400",
 };
 
 const dateFormat = new Intl.DateTimeFormat("en-US", {

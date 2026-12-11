@@ -268,3 +268,128 @@ Species-дропдаун:
 - Натискав Load more (через JS) до кінця → карток ставало 20, 30 … 80, потім «That’s everyone — all 80 characters loaded.»; повторних запитів Humanoid немає.
 - Ввів «zzzxx» у Name, поставив фокус на «Reset filters» і натиснув Enter → «Showing 10 of 826 characters», фокус у полі Name.
 - Ввів «Morty», поставив фокус на верхній Reset і натиснув Enter → фокус у полі Name; у консолі помилок немає.
+
+## Feature 3
+
+### Prompt
+
+Додай перемикач світлої і темної теми.
+Вибрана тема зберігається після перезавантаження сторінки.
+Готово, коли перемикач реалізован та при зміні теми всі текста картки та елемнти залишаются видимі для юзера та читабельні, вибіл теми зберігаєтся в локал сторедж та ініцілізуєтся при першому завантажені дефолтнім значенням темної теми якщо локал сторедж пустий то темна і в коді дефолтна.
+Перевір результат у браузері: покажи, що перевірив, що побачив і чого не перевірив.
+Якщо в консолі є помилки, наведи їх.
+Перед планом спитай мене про все, що незрозуміло.
+Після затвердження плану спершу створи в NOTES.md розділ «Feature 3» з підрозділами Prompt, Plan changes і Plan.
+У Prompt встав цей промпт без змін.
+У Plan changes перелічи українською, що я просив змінити в плані, або напиши None.
+У Plan встав затверджений план без змін, тільки зроби його заголовки на три рівні нижчими.
+
+### Plan changes
+
+None
+
+### Plan
+
+#### Перемикач світлої і темної теми
+
+##### Context
+Зараз тема залежить лише від системи (`@media (prefers-color-scheme: dark)` у `src/app/globals.css` і `@custom-variant dark` на тому ж media query). Користувач не може її змінити. Потрібен перемикач, вибір зберігається в `localStorage`. Якщо там порожньо або значення некоректне, тема темна, і вона ж дефолтна в коді (SSR/static export). Після зміни теми всі тексти й елементи лишаються видимими та читабельними.
+
+Узгоджені рішення:
+- Перемикач — кругла outline-кнопка-іконка (☀/☾) у хедері праворуч від заголовка.
+- При першому завантаженні з порожнім `localStorage` одразу записується `theme=dark`.
+- Плавна зміна кольорів ~200 мс (View Transitions API); при `prefers-reduced-motion` або без підтримки API — миттєва зміна.
+
+Підхід — за гайдом `node_modules/next/dist/docs/app/guides/preventing-flash-before-hydration.md` (розділ Themes): inline-скрипт у `<head>` ставить тему до першого paint, `suppressHydrationWarning` на `<html>`.
+
+##### Steps
+
+###### 0. NOTES.md
+Першим кроком після затвердження додати в `NOTES.md` розділ `## Feature 3` з підрозділами `### Prompt` (промпт без змін), `### Plan changes` (українською, що просили змінити, або None), `### Plan` (цей план без змін, заголовки на три рівні нижчі: `#` → `####`, `##` → `#####`, `###` → `######`).
+
+###### 1. `src/lib/theme.ts` (новий)
+- `type Theme = "light" | "dark"`, `THEME_STORAGE_KEY = "theme"`, `DEFAULT_THEME: Theme = "dark"`.
+- `isTheme(value)` — type guard.
+- `applyTheme(theme)` — `document.documentElement.classList.toggle("dark", theme === "dark")` + `style.colorScheme = theme`.
+- `themeInitScript` — рядок IIFE для `<head>`: читає `localStorage.theme`; якщо не `light`/`dark` → `dark` і записує його в `localStorage`; застосовує клас і `color-scheme`; усе в `try/catch` (якщо storage недоступний, лишається дефолтна темна тема з серверного HTML).
+
+###### 2. `src/app/globals.css`
+- `@custom-variant dark (&:where(.dark, .dark *));` замість media query (shadcn-компоненти використовують `dark:`).
+- Світлі змінні лишаються в `:root` (+ `color-scheme: light`), темні переносяться з `@media (prefers-color-scheme: dark) { :root {…} }` у `.dark {…}` (+ `color-scheme: dark`).
+- Анімація: `::view-transition-old(root), ::view-transition-new(root) { animation-duration: 200ms; }`.
+
+###### 3. `src/app/layout.tsx`
+- `<html>`: додати клас `dark` (дефолт у коді) і `suppressHydrationWarning`.
+- `<head><script dangerouslySetInnerHTML={{ __html: themeInitScript }} /></head>`.
+
+###### 4. `src/hooks/use-theme.ts` (новий)
+- `useSyncExternalStore`: snapshot = клас `dark` на `<html>`; server snapshot = `DEFAULT_THEME` (без hydration mismatch); підписка через `MutationObserver` на `class` у `<html>` + подія `storage` (синхронізація між вкладками: застосувати нове значення).
+- `setTheme(theme)` — `localStorage.setItem` (у `try/catch`) і `applyTheme`; якщо є `document.startViewTransition` і немає `prefers-reduced-motion: reduce`, зміна йде всередині view transition, інакше миттєво.
+- Повертає `{ theme, setTheme, toggleTheme }`.
+
+###### 5. `src/components/theme-toggle.tsx` (новий, `"use client"`)
+- shadcn `Button` `variant="outline"` `size="icon"` (перевірити, що варіант є в `src/components/ui/button.tsx`), `rounded-full`, `shrink-0`.
+- Іконка `Sun` у темній темі (дія: «увімкнути світлу»), `Moon` у світлій — `lucide-react`, `aria-hidden`.
+- `aria-label`/`title`: «Switch to light theme» / «Switch to dark theme».
+
+###### 6. `src/app/page.tsx`
+- `<header>`: рядок `flex items-start justify-between gap-4` — заголовок і опис ліворуч, `ThemeToggle` праворуч.
+
+###### 7. Аудит читабельності
+Пройтися по компонентах і перевірити кольори в обох темах. Виправити все, що в світлій темі погано видно.
+- `character-card.tsx`: overlay має свій чорний градієнт і білий текст, тому в обох темах контраст однаковий. Inline-режим (мобільний) використовує токени.
+- `character-search.tsx`, `ui/select.tsx` (popup), `error-state.tsx` / `ui/alert.tsx`, `loader.tsx`, skeleton, кнопки, focus ring, «No characters found».
+- Hardcoded-кольори в `src/components` (крапки статусу `emerald/red/zinc`): перевірити видимість на `bg-secondary` у світлій темі.
+
+###### 8. Перевірка збірки
+`pnpm lint`, `pnpm build`. В `out/index.html` перевірити, що `<html class="… dark">` і inline-скрипт є в `<head>`.
+
+##### Verification (у браузері через Chrome DevTools MCP, `pnpm dev`)
+1. Очистити `localStorage` → reload: тема темна, `localStorage.theme === "dark"`.
+2. Клік по перемикачу (мишею і з клавіатури: Tab + Enter/Space): тема світла, `localStorage.theme === "light"`, `aria-label` змінився, анімація кольорів.
+3. Reload: світла тема збереглась, без спалаху темної (`class` на `<html>` до гідратації).
+4. Некоректне значення `localStorage.theme = "foo"` → reload: тема темна.
+5. Скріншоти в обох темах: хедер, форма пошуку, відкритий Select, картки з hover/focus overlay, мобільна ширина (деталі inline), лоадер/skeleton (повільна мережа), error state (offline), «No characters found».
+6. Емуляція `prefers-color-scheme: light` при збереженому `dark`: тема лишається темною (не залежить від системи).
+7. Консоль: зібрати й навести всі помилки/попередження (зокрема hydration).
+8. У звіті окремо: що перевірив, що побачив, чого не перевірив.
+
+### Code review
+
+`/code-review` перевірив незакомічені зміни (перемикач теми) і знайшов 3 дрібні проблеми. Рішення щодо всіх: «так, виправ усі три» — усі виправлено.
+
+1. **Дрібна, `src/hooks/use-theme.ts`:** під час 200-мс анімації клас на `<html>` ще старий, тож швидкий подвійний клік двічі вмикав ту саму тему замість повернення назад. Рішення: виправити — хук пам'ятає тему, на яку вже перемикається, і наступний клік рахує від неї (пізніше перероблено, див. «After review»).
+2. **Дрібна, `src/components/character-card.tsx`:** сіра крапка статусу «unknown» (`bg-zinc-400`) у світлій темі майже зливалась зі світло-сірим бейджем (контраст ≈2.3:1). Рішення: виправити — `bg-zinc-500 dark:bg-zinc-400`.
+3. **Дрібна, `src/lib/theme.ts`:** `applyTheme` і inline-скрипт не ставили `style.colorScheme`, хоча так було в затвердженому плані. Рішення: виправити — `color-scheme` тепер ставиться inline і в скрипті в `<head>`, і при перемиканні.
+
+### After review
+
+- «так, виправ усі три» — виправити всі 3 знахідки `/code-review` (див. «Code review»).
+- «виправи проблему з швидким кліком на зміну» — кожен швидкий клік запускав нову 200-мс анімацію і обривав попередню, тож сторінка блимала. Виправлено: якщо анімація ще йде, наступний клік завершує її і перемикає тему миттєво; колбек анімації застосовує останню вибрану тему, тож пропущена анімація не повертає стару.
+
+### Browser check
+
+Dev-сервер на localhost:3001, окремий ізольований контекст Chrome (порожній `localStorage`):
+- Відкрив сторінку → тема темна, у `localStorage` записалось `theme=dark`, хедер, форма й картки читабельні.
+- Натиснув Tab → фокус на перемикачі з підписом «Switch to light theme».
+- Натиснув Enter → світла тема, `theme=light`, підпис «Switch to dark theme», фокус лишився на кнопці з видимим кільцем.
+- Навів курсор на картку Rick Sanchez (десктоп, світла тема) → overlay з деталями читабельний, форма пошуку й текст видно.
+- Перезавантажив → світла тема збереглась; коли з'явився `<body>`, клас уже світлий, спалаху темної немає.
+- Емулював системну світлу тему, записав `theme=foo` і перезавантажив → тема темна, у `localStorage` знову `theme=dark`.
+- Перемкнув ширину на мобільну (390 px) і клікнув перемикач → світла тема, деталі картки Rick Sanchez під іменем читабельні.
+- Відкрив Select «Status» (мобільна, світла) → список опцій читабельний, заголовок не накладається на перемикач.
+- Ввів «zzzqqq» у Name і натиснув Enter → «No characters found» у світлій темі читабельне.
+- Увімкнув офлайн, ввів «Rick» і натиснув Enter → помилка «Can't reach the server» у світлій темі читабельна.
+- Клікнув перемикач на екрані помилки → темна тема, помилка, форма й `×` у полі пошуку читабельні.
+- Увімкнув Slow 3G, повернув світлу тему й натиснув «Try again» → видно «Loading characters…» і скелетони (бліді, але з рамкою й пульсацією).
+- Увімкнув reduced motion і клікнув перемикач → тема змінилась без view transition.
+- Вимкнув reduced motion і клікнув перемикач → view transition запустився, тема змінилась.
+- Прочитав консоль → лише 404 від API на «zzzqqq» і `ERR_INTERNET_DISCONNECTED` в офлайні (навмисні перевірки), помилок React і гідратації немає.
+- Після виправлень з code review перезавантажив і клікнув перемикач двічі поспіль (скриптом) → тема повернулась до початкової, третій клік її змінив, `style.colorScheme` стояв з першого завантаження.
+- Прокрутив до картки Abradolf Lincler у світлій темі → крапка статусу «unknown» добре видна.
+- Прочитав консоль після подвійного кліку → `Uncaught (in promise) AbortError: Transition was skipped`; після перехоплення відмови `transition.ready` повторні 2 і 3 кліки помилок не дали.
+- На прохання про швидкий клік запустив серії 1–6 кліків з інтервалами 0–190 мс (скриптом) → тема в кінці правильна, але кожен клік запускав нову анімацію.
+- Після виправлення перезавантажив і повторив серії → клас на `<html>`, `localStorage`, `color-scheme` і підпис кнопки відповідають кількості кліків, у серії анімується лише перший клік.
+- Прочитав консоль після виправлення → лише давнє попередження LCP про `loading="eager"` для картки №7, нових помилок немає.
+
+Не перевірено: інші браузери (Safari, Firefox), заблокований `localStorage`, синхронізація між двома вкладками, зібрана версія для GitHub Pages у браузері, контраст інструментом.
